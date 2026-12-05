@@ -55,7 +55,7 @@ impl Parser<'_> {
             .chars()
             .position(|c| !c.is_numeric())
             .expect("should be at least one valid non numeric char remaining");
-        let v = u64::from_str_radix(&buf[..p], 10).ok()?;
+        let v = buf[..p].parse().ok()?;
         self.pos += p;
         Some(v)
     }
@@ -91,13 +91,13 @@ impl FromStr for Cmd {
         if parser.consume("->") {
             let n2 = parser.try_consume_number().unwrap();
             parser.expect("]");
-            return Ok(Cmd::Replace {
+            Ok(Cmd::Replace {
                 from: n as u8,
                 to: n2 as u8,
-            });
+            })
         } else {
             parser.expect("]");
-            return Ok(Cmd::Append(n as u8));
+            Ok(Cmd::Append(n as u8))
         }
     }
 }
@@ -131,9 +131,11 @@ impl State {
                     }
                 });
 
-                let value =
-                    u64::from_str_radix(unsafe { std::str::from_utf8_unchecked_mut(buf) }, 10)
-                        .expect("should be valid number");
+                let value = unsafe {
+                    std::str::from_utf8_unchecked(buf)
+                        .parse()
+                        .expect("should be valid number")
+                };
                 self.value = value;
             }
             Cmd::Oct => {
@@ -146,8 +148,11 @@ impl State {
                 let len = cursor.position();
                 let buf = &buf[..len as usize];
 
-                let value = u64::from_str_radix(unsafe { std::str::from_utf8_unchecked(buf) }, 10)
-                    .expect("should be valid number");
+                let value = unsafe {
+                    std::str::from_utf8_unchecked(buf)
+                        .parse()
+                        .expect("should be valid number")
+                };
                 self.value = value;
             }
             Cmd::Bksp => self.value /= 10,
@@ -181,13 +186,28 @@ fn generate_sequences(cmds: &[Cmd], max_len: usize) -> Vec<Vec<Cmd>> {
     result
 }
 
+fn part2(cmds: &[Cmd]) -> u64 {
+    let mut seen = HashSet::from([0]);
+    let mut stack = vec![0];
+    while let Some(v) = stack.pop() {
+        for cmd in cmds {
+            let mut state = State::new(v);
+            state.execute(cmd.clone());
+            // Exceeding 4 digits (> 9999) is a no-op back to `v`, which is already in `seen`.
+            if state.value() <= 9999 && seen.insert(state.value()) {
+                stack.push(state.value());
+            }
+        }
+    }
+    seen.iter().sum()
+}
+
 fn main() {
     let contents = read_file!();
 
     let cmds: Vec<_> = contents
         .lines()
-        .map(|line| line.split(" ").map(|chunk| Cmd::from_str(chunk).unwrap()))
-        .flatten()
+        .flat_map(|line| line.split(" ").map(|chunk| Cmd::from_str(chunk).unwrap()))
         .collect();
 
     let sequences = generate_sequences(&cmds, 3);
@@ -202,4 +222,14 @@ fn main() {
     }
 
     println!("part 1: {}", set.iter().sum::<u64>());
+    println!("part 2: {}", part2(&cmds));
+}
+
+#[test]
+fn run_tests() {
+    let cmds: Vec<_> = "[9] [*9] [/2] [1->9] [oct] [bksp]"
+        .split(' ')
+        .map(|s| Cmd::from_str(s).unwrap())
+        .collect();
+    assert_eq!(part2(&cmds), 35_332_647);
 }
